@@ -1,0 +1,90 @@
+name: WhatsApp Notifications
+
+on:
+  push:
+  issues:
+    types: [opened, edited, closed, reopened]
+  pull_request:
+    types: [opened, closed, reopened, synchronize]
+  release:
+    types: [published, unpublished, created, edited, deleted]
+  workflow_run:
+    workflows: ["*"]
+    types: [completed]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send GitHub event to WhatsApp
+        env:
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_NUMBER_ID: ${{ secrets.WHATSAPP_PHONE_NUMBER_ID }}
+          WHATSAPP_TO_PHONE: ${{ secrets.WHATSAPP_TO_PHONE }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${WHATSAPP_TOKEN}" ] || [ -z "${WHATSAPP_PHONE_NUMBER_ID}" ] || [ -z "${WHATSAPP_TO_PHONE}" ]; then
+            echo "Configure WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_TO_PHONE repository secrets."
+            exit 1
+          fi
+
+          EVENT_NAME="${GITHUB_EVENT_NAME}"
+          REPO="${GITHUB_REPOSITORY}"
+
+          case "${EVENT_NAME}" in
+            push)
+              TITLE="Push"
+              ACTOR="$(jq -r '.pusher.name // .sender.login // "unknown"' "${GITHUB_EVENT_PATH}")"
+              URL="$(jq -r '.head_commit.url // .repository.html_url' "${GITHUB_EVENT_PATH}")"
+              DETAIL="$(jq -r '.head_commit.message // "New commits pushed"' "${GITHUB_EVENT_PATH}" | head -n 1)"
+              ;;
+            issues)
+              TITLE="Issue $(jq -r '.action' "${GITHUB_EVENT_PATH}")"
+              ACTOR="$(jq -r '.sender.login // "unknown"' "${GITHUB_EVENT_PATH}")"
+              URL="$(jq -r '.issue.html_url' "${GITHUB_EVENT_PATH}")"
+              DETAIL="$(jq -r '.issue.title' "${GITHUB_EVENT_PATH}")"
+              ;;
+            pull_request)
+              TITLE="Pull request $(jq -r '.action' "${GITHUB_EVENT_PATH}")"
+              ACTOR="$(jq -r '.sender.login // "unknown"' "${GITHUB_EVENT_PATH}")"
+              URL="$(jq -r '.pull_request.html_url' "${GITHUB_EVENT_PATH}")"
+              DETAIL="$(jq -r '.pull_request.title' "${GITHUB_EVENT_PATH}")"
+              ;;
+            release)
+              TITLE="Release $(jq -r '.action' "${GITHUB_EVENT_PATH}")"
+              ACTOR="$(jq -r '.sender.login // "unknown"' "${GITHUB_EVENT_PATH}")"
+              URL="$(jq -r '.release.html_url // .repository.html_url' "${GITHUB_EVENT_PATH}")"
+              DETAIL="$(jq -r '.release.name // .release.tag_name // "Repository release"' "${GITHUB_EVENT_PATH}")"
+              ;;
+            workflow_run)
+              TITLE="Workflow $(jq -r '.workflow_run.conclusion // "completed"' "${GITHUB_EVENT_PATH}")"
+              ACTOR="$(jq -r '.sender.login // "unknown"' "${GITHUB_EVENT_PATH}")"
+              URL="$(jq -r '.workflow_run.html_url' "${GITHUB_EVENT_PATH}")"
+              DETAIL="$(jq -r '.workflow_run.name // "GitHub workflow"' "${GITHUB_EVENT_PATH}")"
+              ;;
+            *)
+              TITLE="GitHub event"
+              ACTOR="${GITHUB_ACTOR}"
+              URL="https://github.com/${GITHUB_REPOSITORY}"
+              DETAIL="${EVENT_NAME}"
+              ;;
+          esac
+
+          MESSAGE="GitHub: ${TITLE} in ${REPO}\n${DETAIL}\nBy: ${ACTOR}\n${URL}"
+          PAYLOAD=$(jq -n \
+            --arg to "${WHATSAPP_TO_PHONE}" \
+            --arg text "${MESSAGE}" \
+            '{messaging_product:"whatsapp",recipient_type:"individual",to:$to,type:"text",text:{preview_url:false,body:$text}}')
+
+          curl --fail-with-body --silent --show-error \
+            -X POST "https://graph.facebook.com/v22.0/${WHATSAPP_PHONE_NUMBER_ID}/messages" \
+            -H "Authorization: Bearer ${WHATSAPP_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "${PAYLOAD}"
