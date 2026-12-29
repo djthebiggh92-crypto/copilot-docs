@@ -31,8 +31,16 @@ jobs:
           set -euo pipefail
 
           if [ -z "${WHATSAPP_TOKEN}" ] || [ -z "${WHATSAPP_PHONE_NUMBER_ID}" ] || [ -z "${WHATSAPP_TO_PHONE}" ]; then
-            echo "Configure WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_TO_PHONE repository secrets."
-            exit 1
+            echo "WhatsApp notification skipped: configure WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, and WHATSAPP_TO_PHONE repository secrets."
+            exit 0
+          fi
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_run" ]; then
+            WORKFLOW_NAME="$(jq -r '.workflow_run.name // ""' "${GITHUB_EVENT_PATH}")"
+            if [ "${WORKFLOW_NAME}" = "WhatsApp Notifications" ]; then
+              echo "WhatsApp notification skipped for the WhatsApp Notifications workflow."
+              exit 0
+            fi
           fi
 
           EVENT_NAME="${GITHUB_EVENT_NAME}"
